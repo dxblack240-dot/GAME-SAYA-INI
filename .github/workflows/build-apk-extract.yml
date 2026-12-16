@@ -57,8 +57,16 @@ jobs:
           echo "Java: $JDK"
 
           # Unduh command-line tools sementara hanya untuk memasang SDK
-          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y unzip)
-          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          URL=https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          NEED=""
+          command -v unzip >/dev/null 2>&1 || NEED="$NEED unzip"
+          if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then NEED="$NEED wget ca-certificates"; fi
+          if [ -n "$NEED" ]; then apt-get update && apt-get install -y $NEED; fi
+          if command -v wget >/dev/null 2>&1; then
+            wget -q -O /tmp/cmdtools.zip "$URL"
+          else
+            curl -fsSL -o /tmp/cmdtools.zip "$URL"
+          fi
           mkdir -p /tmp/cmdtools && unzip -q -o /tmp/cmdtools.zip -d /tmp/cmdtools
           SDKM=/tmp/cmdtools/cmdline-tools/bin/sdkmanager
 
