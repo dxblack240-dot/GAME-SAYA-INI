@@ -66,8 +66,25 @@ jobs:
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}}"
           echo "Android SDK: $SDK"; ls "$SDK" || true; ls "$SDK/build-tools" || true
 
-          # Java
+          # Java dulu (dibutuhkan sdkmanager)
           JDK="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
+          export JAVA_HOME="$JDK"
+
+          # Godot 4.4 butuh build-tools 35.0.1 dan platform android-35
+          SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)
+          if [ -z "$SDKM" ]; then SDKM=$(command -v sdkmanager || true); fi
+          if [ -z "$SDKM" ]; then
+            echo "sdkmanager tidak ada di image, mengunduh command-line tools..."
+            command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y unzip)
+            curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            mkdir -p /tmp/cmdtools && unzip -q -o /tmp/cmdtools.zip -d /tmp/cmdtools
+            SDKM=/tmp/cmdtools/cmdline-tools/bin/sdkmanager
+          fi
+          echo "sdkmanager: $SDKM"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$SDK" "build-tools;35.0.1" "platforms;android-35" "platform-tools"
+          echo "build-tools terpasang:"; ls "$SDK/build-tools"
+
           echo "Java: $JDK"
 
           # Debug keystore
