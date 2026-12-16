@@ -16,7 +16,7 @@ permissions:
 jobs:
   extract-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     container:
       image: barichello/godot-ci:4.4.1
 
@@ -47,7 +47,38 @@ jobs:
       - name: Check Godot version
         run: godot --version
 
-      - name: Setup export templates, Android SDK, Java and debug keystore
+      - name: Install Android SDK (fresh) for Godot 4.4
+        run: |
+          set -e
+          SDK=/opt/android-sdk
+          mkdir -p "$SDK"
+
+          JDK="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
+          echo "Java: $JDK"
+
+          # Unduh command-line tools sementara hanya untuk memasang SDK
+          command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y unzip)
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          mkdir -p /tmp/cmdtools && unzip -q -o /tmp/cmdtools.zip -d /tmp/cmdtools
+          SDKM=/tmp/cmdtools/cmdline-tools/bin/sdkmanager
+
+          export JAVA_HOME="$JDK"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDKM" --sdk_root="$SDK" \
+            "cmdline-tools;latest" \
+            "platform-tools" \
+            "build-tools;35.0.1" \
+            "platforms;android-35"
+
+          echo "Struktur SDK:"
+          ls "$SDK" "$SDK/build-tools" "$SDK/platforms" "$SDK/cmdline-tools"
+
+          # Simpan variabel untuk langkah berikutnya
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JDK" >> "$GITHUB_ENV"
+
+      - name: Setup export templates, editor settings and debug keystore
         run: |
           VER_DIR="4.4.1.stable"
           mkdir -p ~/.local/share/godot/export_templates ~/.config/godot
@@ -60,51 +91,28 @@ jobs:
               cp -r /root/.local/share/godot/templates/$VER_DIR ~/.local/share/godot/export_templates/
             fi
           fi
+          echo "HOME=$HOME"
           echo "Export templates:"; ls ~/.local/share/godot/export_templates/ || true
-
-          # Android SDK
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}}"
-          echo "Android SDK: $SDK"; ls "$SDK" || true; ls "$SDK/build-tools" || true
-
-          # Java dulu (dibutuhkan sdkmanager)
-          JDK="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
-          export JAVA_HOME="$JDK"
-
-          # Godot 4.4 butuh build-tools 35.0.1 dan platform android-35
-          SDKM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)
-          if [ -z "$SDKM" ]; then SDKM=$(command -v sdkmanager || true); fi
-          if [ -z "$SDKM" ]; then
-            echo "sdkmanager tidak ada di image, mengunduh command-line tools..."
-            command -v unzip >/dev/null 2>&1 || (apt-get update && apt-get install -y unzip)
-            curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-            mkdir -p /tmp/cmdtools && unzip -q -o /tmp/cmdtools.zip -d /tmp/cmdtools
-            SDKM=/tmp/cmdtools/cmdline-tools/bin/sdkmanager
-          fi
-          echo "sdkmanager: $SDKM"
-          yes | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null || true
-          "$SDKM" --sdk_root="$SDK" "build-tools;35.0.1" "platforms;android-35" "platform-tools"
-          echo "build-tools terpasang:"; ls "$SDK/build-tools"
-
-          echo "Java: $JDK"
 
           # Debug keystore
           keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
             -keystore "$PWD/debug.keystore" -storepass android \
             -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
 
-          # Editor settings (nama file berbeda antar versi Godot, tulis keduanya)
+          # Editor settings (nama file berbeda antar versi Godot, tulis semuanya)
           for f in editor_settings-4.tres editor_settings-4.4.tres; do
             cat > ~/.config/godot/$f <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
-          export/android/android_sdk_path = "$SDK"
-          export/android/java_sdk_path = "$JDK"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
           export/android/debug_keystore = "$PWD/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           SETTINGS
           done
+          cat ~/.config/godot/editor_settings-4.4.tres
 
       - name: Import project resources
         working-directory: project
@@ -113,12 +121,14 @@ jobs:
       - name: Export Android Debug APK
         working-directory: project
         env:
+          ANDROID_HOME: /opt/android-sdk
+          ANDROID_SDK_ROOT: /opt/android-sdk
           GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
           GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           mkdir -p build
-          godot --headless --path . --export-debug "Android" build/NOVA_Physics_Brawl-debug.apk
+          godot --headless --verbose --path . --export-debug "Android" build/NOVA_Physics_Brawl-debug.apk
           ls -la build
 
       - name: Upload APK artifact
