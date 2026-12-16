@@ -101,6 +101,11 @@ jobs:
           fi
           echo "HOME=$HOME"
           echo "Export templates:"; ls ~/.local/share/godot/export_templates/ || true
+          echo "Isi template $VER_DIR:"; ls ~/.local/share/godot/export_templates/$VER_DIR | head -n 40 || true
+          if [ ! -f ~/.local/share/godot/export_templates/$VER_DIR/android_debug.apk ]; then
+            echo "ERROR: android_debug.apk tidak ada di export templates"
+            exit 1
+          fi
 
           # Debug keystore
           keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
@@ -121,6 +126,16 @@ jobs:
           SETTINGS
           done
           cat ~/.config/godot/editor_settings-4.4.tres
+
+      - name: Patch project settings for Android export
+        working-directory: project
+        run: |
+          # Android wajib mengaktifkan kompresi tekstur ETC2/ASTC
+          if ! grep -q "import_etc2_astc" project.godot; then
+            sed -i '/^\[rendering\]/a textures/vram_compression/import_etc2_astc=true' project.godot
+          fi
+          echo "--- project.godot ---"; cat project.godot
+          echo "--- export_presets.cfg ---"; cat export_presets.cfg
 
       - name: Import project resources
         working-directory: project
